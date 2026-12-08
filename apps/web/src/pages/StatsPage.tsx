@@ -233,7 +233,7 @@ export function StatsPage() {
         </select>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-6 items-start">
+      <div className="flex flex-col lg:flex-row gap-6 items-stretch">
         <div className="w-full lg:w-72 shrink-0 p-4 rounded-xl border border-[#E2E8F0] dark:border-[#27272A] bg-white dark:bg-[#18181B] space-y-5">
           <div className="space-y-2">
             <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">

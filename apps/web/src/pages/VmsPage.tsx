@@ -15,6 +15,10 @@ export function VmsPage() {
   const [vncVm, setVncVm] = useState<VmSummaryDto | null>(null);
   const [sshVm, setSshVm] = useState<VmSummaryDto | null>(null);
   const [guacVm, setGuacVm] = useState<VmSummaryDto | null>(null);
+  const [confirmPower, setConfirmPower] = useState<{
+    vm: VmSummaryDto;
+    action: 'start' | 'reboot' | 'stop';
+  } | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardTab, setWizardTab] = useState<'clone' | 'iso' | 'lxc'>('clone');
 
@@ -181,23 +185,26 @@ export function VmsPage() {
                     {canControl && (
                       <div className="inline-flex items-center gap-1">
                         <button
-                          onClick={() => powerMutation.mutate({ vm, action: 'start' })}
+                          onClick={() => setConfirmPower({ vm, action: 'start' })}
+                          disabled={vm.status === 'running'}
                           title="Start"
-                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-emerald-600"
+                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                         >
                           <Play className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => powerMutation.mutate({ vm, action: 'reboot' })}
+                          onClick={() => setConfirmPower({ vm, action: 'reboot' })}
+                          disabled={vm.status !== 'running'}
                           title="Reboot"
-                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-amber-500"
+                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-amber-500 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => powerMutation.mutate({ vm, action: 'stop' })}
+                          onClick={() => setConfirmPower({ vm, action: 'stop' })}
+                          disabled={vm.status !== 'running'}
                           title="Stop"
-                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-red-500"
+                          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-red-500 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                         >
                           <Square className="w-3.5 h-3.5" />
                         </button>
@@ -372,6 +379,50 @@ export function VmsPage() {
             >
               {provisionMutation.isPending ? 'Provisioning...' : 'Create VPS'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {confirmPower && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-xl bg-white dark:bg-[#18181B] border border-[#E2E8F0] dark:border-[#27272A] p-6 space-y-4">
+            <h2 className="font-semibold text-base">
+              Konfirmasi {confirmPower.action.charAt(0).toUpperCase() + confirmPower.action.slice(1)}
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-zinc-400">
+              Apakah Anda yakin ingin melakukan{' '}
+              <span className="font-medium text-slate-900 dark:text-zinc-100">
+                {confirmPower.action}
+              </span>{' '}
+              pada{' '}
+              <span className="font-medium text-slate-900 dark:text-zinc-100">
+                {confirmPower.vm.name}
+              </span>{' '}
+              (VMID {confirmPower.vm.vmid})?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setConfirmPower(null)}
+                className="px-3.5 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-[#27272A] text-sm hover:bg-slate-50 dark:hover:bg-zinc-800"
+              >
+                Batal
+              </button>
+              <button
+                onClick={() => {
+                  powerMutation.mutate(confirmPower);
+                  setConfirmPower(null);
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-sm font-medium text-white ${
+                  confirmPower.action === 'stop'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : confirmPower.action === 'reboot'
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                Ya, {confirmPower.action.charAt(0).toUpperCase() + confirmPower.action.slice(1)}
+              </button>
+            </div>
           </div>
         </div>
       )}

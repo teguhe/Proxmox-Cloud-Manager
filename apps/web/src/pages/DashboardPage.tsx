@@ -126,6 +126,7 @@ export function DashboardPage() {
                   <th className="text-left px-4 py-2.5">Processor</th>
                   <th className="text-left px-4 py-2.5">Cores</th>
                   <th className="text-left px-4 py-2.5">CPU</th>
+                  <th className="text-left px-4 py-2.5">Memory</th>
                   <th className="text-left px-4 py-2.5">Version</th>
                 </tr>
               </thead>
@@ -156,6 +157,13 @@ export function DashboardPage() {
                     <td className="px-4 py-3 font-mono text-xs">
                       {node.cpuUsage !== undefined
                         ? `${(node.cpuUsage * 100).toFixed(1)}%`
+                        : '-'}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs">
+                      {node.memTotal !== undefined
+                        ? node.memUsed !== undefined
+                          ? `${(node.memUsed / (1024 * 1024 * 1024)).toFixed(1)} / ${(node.memTotal / (1024 * 1024 * 1024)).toFixed(1)} GB`
+                          : `${(node.memTotal / (1024 * 1024 * 1024)).toFixed(1)} GB`
                         : '-'}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">
