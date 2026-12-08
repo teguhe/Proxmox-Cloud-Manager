@@ -10,8 +10,32 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { RRD_TIMEFRAMES, type RrdTimeframe, type VmSummaryDto } from 'shared';
+import {
+  RRD_TIMEFRAMES,
+  type ProxmoxNodeStatusDto,
+  type RrdTimeframe,
+  type VmSummaryDto,
+} from 'shared';
 import { apiFetch } from '../lib/api';
+
+type StatsTimeframe = '15m' | '30m' | RrdTimeframe;
+
+const TIMEFRAME_OPTIONS: Array<{ value: StatsTimeframe; label: string }> = [
+  { value: '15m', label: '15 minutes' },
+  { value: '30m', label: '30 minutes' },
+  ...RRD_TIMEFRAMES.map((tf) => ({ value: tf, label: tf })),
+];
+
+function toApiTimeframe(tf: StatsTimeframe): RrdTimeframe {
+  if (tf === '15m' || tf === '30m') return 'hour';
+  return tf;
+}
+
+function getSliceMinutes(tf: StatsTimeframe): number | null {
+  if (tf === '15m') return 15;
+  if (tf === '30m') return 30;
+  return null;
+}
 
 const CHART_COLORS = [
   '#2563EB',
@@ -29,13 +53,31 @@ function vmKey(v: VmSummaryDto): string {
 }
 
 export function StatsPage() {
-  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
-  const [timeframe, setTimeframe] = useState<RrdTimeframe>('hour');
+  const [selectedNodeIds, setSelectedNodeIds] = useState<string[]>([]);
+  const [selectedVmKeys, setSelectedVmKeys] = useState<string[]>([]);
+  const [hasInitialized, setHasInitialized] = useState(false);
+  const [timeframe, setTimeframe] = useState<StatsTimeframe>('hour');
+
+  const apiTimeframe = toApiTimeframe(timeframe);
+  const sliceMinutes = getSliceMinutes(timeframe);
+
+  const { data: nodesData } = useQuery({
+    queryKey: ['nodes'],
+    queryFn: () => apiFetch<{ nodes: ProxmoxNodeStatusDto[] }>('/nodes'),
+  });
 
   const { data: vmsData } = useQuery({
     queryKey: ['vms'],
     queryFn: () => apiFetch<{ vms: VmSummaryDto[] }>('/vms'),
   });
+
+  const nodes = useMemo(
+    () =>
+      [...(nodesData?.nodes ?? [])].sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      ),
+    [nodesData?.nodes]
+  );
 
   const vms = useMemo(
     () =>
@@ -46,31 +88,57 @@ export function StatsPage() {
   );
 
   useEffect(() => {
-    if (vms.length > 0 && selectedKeys.length === 0) {
-      setSelectedKeys([vmKey(vms[0]!)]);
+    if (hasInitialized) return;
+    if (nodes.length > 0) {
+      setSelectedNodeIds([nodes[0]!.id]);
+      setHasInitialized(true);
+    } else if (vms.length > 0) {
+      setSelectedVmKeys([vmKey(vms[0]!)]);
+      setHasInitialized(true);
     }
-  }, [vms, selectedKeys.length]);
+  }, [hasInitialized, nodes, vms]);
 
-  const selectedVms = useMemo(
-    () => vms.filter((v) => selectedKeys.includes(vmKey(v))),
-    [vms, selectedKeys]
+  const selectedNodes = useMemo(
+    () => nodes.filter((n) => selectedNodeIds.includes(n.id)),
+    [nodes, selectedNodeIds]
   );
 
-  const rrdQueries = useQueries({
+  const selectedVms = useMemo(
+    () => vms.filter((v) => selectedVmKeys.includes(vmKey(v))),
+    [vms, selectedVmKeys]
+  );
+
+  const nodeRrdQueries = useQueries({
+    queries: selectedNodes.map((node) => ({
+      queryKey: ['rrd', 'node', node.id, apiTimeframe],
+      queryFn: () =>
+        apiFetch<{ data: Array<Record<string, number>> }>(
+          `/stats/node/${node.id}/rrd?timeframe=${apiTimeframe}`
+        ),
+    })),
+  });
+
+  const vmRrdQueries = useQueries({
     queries: selectedVms.map((v) => {
       const key = vmKey(v);
       return {
-        queryKey: ['rrd', key, timeframe],
+        queryKey: ['rrd', 'vm', key, apiTimeframe],
         queryFn: () =>
           apiFetch<{ data: Array<Record<string, number>> }>(
-            `/stats/vm/${v.nodeId}/${v.vmType}/${v.vmid}/rrd?timeframe=${timeframe}`
+            `/stats/vm/${v.nodeId}/${v.vmType}/${v.vmid}/rrd?timeframe=${apiTimeframe}`
           ),
       };
     }),
   });
 
+  const toggleNode = (id: string) => {
+    setSelectedNodeIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
   const toggleVm = (key: string) => {
-    setSelectedKeys((prev) =>
+    setSelectedVmKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
     );
   };
@@ -78,9 +146,10 @@ export function StatsPage() {
   const mergedData = useMemo(() => {
     const byTime = new Map<number, Record<string, number | string>>();
 
-    selectedVms.forEach((vm, idx) => {
-      const key = vmKey(vm);
-      const pts = rrdQueries[idx]?.data?.data ?? [];
+    const addPoints = (
+      seriesKey: string,
+      pts: Array<Record<string, number>>
+    ) => {
       for (const pt of pts) {
         const ts = pt.time ?? 0;
         if (!ts) continue;
@@ -92,21 +161,53 @@ export function StatsPage() {
           };
           byTime.set(ts, row);
         }
-        row[`cpu_${key}`] = Number(((pt.cpu ?? 0) * 100).toFixed(2));
-        row[`mem_${key}`] = Math.round((pt.mem ?? 0) / (1024 * 1024));
-        row[`disk_${key}`] = Number(
+        row[`cpu_${seriesKey}`] = Number(((pt.cpu ?? 0) * 100).toFixed(2));
+        row[`mem_${seriesKey}`] = Math.round(
+          (pt.mem ?? pt.memused ?? 0) / (1024 * 1024)
+        );
+        row[`disk_${seriesKey}`] = Number(
           (((pt.diskread ?? 0) + (pt.diskwrite ?? 0)) / 1024).toFixed(2)
         );
-        row[`net_${key}`] = Number(
+        row[`net_${seriesKey}`] = Number(
           (((pt.netin ?? 0) + (pt.netout ?? 0)) / 1024).toFixed(2)
         );
       }
+    };
+
+    selectedNodes.forEach((node, idx) => {
+      addPoints(`node_${node.id}`, nodeRrdQueries[idx]?.data?.data ?? []);
     });
 
-    return Array.from(byTime.values()).sort(
+    selectedVms.forEach((vm, idx) => {
+      addPoints(`vm_${vmKey(vm)}`, vmRrdQueries[idx]?.data?.data ?? []);
+    });
+
+    const sorted = Array.from(byTime.values()).sort(
       (a, b) => Number(a.ts) - Number(b.ts)
     );
-  }, [selectedVms, rrdQueries]);
+
+    if (sliceMinutes !== null && sorted.length > 0) {
+      const maxTs = Number(sorted[sorted.length - 1]!.ts);
+      const cutoff = maxTs - sliceMinutes * 60;
+      return sorted.filter((row) => Number(row.ts) >= cutoff);
+    }
+
+    return sorted;
+  }, [selectedNodes, selectedVms, nodeRrdQueries, vmRrdQueries, sliceMinutes]);
+
+  const selectedSeries = useMemo(
+    () => [
+      ...selectedNodes.map((node) => ({
+        key: `node_${node.id}`,
+        name: `${node.name} (Node)`,
+      })),
+      ...selectedVms.map((vm) => ({
+        key: `vm_${vmKey(vm)}`,
+        name: `${vm.name} (${vm.vmid})`,
+      })),
+    ],
+    [selectedNodes, selectedVms]
+  );
 
   const charts: Array<{ title: string; prefix: string }> = [
     { title: 'CPU Usage (%)', prefix: 'cpu' },
@@ -121,51 +222,88 @@ export function StatsPage() {
         <h1 className="text-xl font-semibold">Resource Usage Statistics (RRD)</h1>
         <select
           value={timeframe}
-          onChange={(e) => setTimeframe(e.target.value as RrdTimeframe)}
+          onChange={(e) => setTimeframe(e.target.value as StatsTimeframe)}
           className="px-3 py-1.5 rounded-lg border border-[#E2E8F0] dark:border-[#27272A] bg-white dark:bg-[#18181B] text-sm"
         >
-          {RRD_TIMEFRAMES.map((tf) => (
-            <option key={tf} value={tf}>
-              {tf}
+          {TIMEFRAME_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
             </option>
           ))}
         </select>
       </div>
 
       <div className="flex flex-col lg:flex-row gap-6 items-start">
-        <div className="w-full lg:w-72 shrink-0 p-4 rounded-xl border border-[#E2E8F0] dark:border-[#27272A] bg-white dark:bg-[#18181B] space-y-3">
-          <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
-            Pilih VM / Container ({selectedVms.length} dipilih):
-          </div>
-          <div className="flex flex-col gap-2 max-h-[640px] overflow-y-auto pr-1">
-            {vms.map((v) => {
-              const key = vmKey(v);
-              const checked = selectedKeys.includes(key);
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => toggleVm(key)}
-                  className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium border transition-colors ${
-                    checked
-                      ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                      : 'border-[#E2E8F0] dark:border-[#27272A] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
-                  }`}
-                >
-                  <div className="truncate">{v.name}</div>
-                  <div
-                    className={`text-[11px] font-mono ${
-                      checked ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500'
+        <div className="w-full lg:w-72 shrink-0 p-4 rounded-xl border border-[#E2E8F0] dark:border-[#27272A] bg-white dark:bg-[#18181B] space-y-5">
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+              Pilih Node ({selectedNodes.length} dipilih):
+            </div>
+            <div className="flex flex-col gap-2 max-h-56 overflow-y-auto pr-1">
+              {nodes.map((node) => {
+                const checked = selectedNodeIds.includes(node.id);
+                return (
+                  <button
+                    key={node.id}
+                    type="button"
+                    onClick={() => toggleNode(node.id)}
+                    className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium border transition-colors ${
+                      checked
+                        ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                        : 'border-[#E2E8F0] dark:border-[#27272A] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
                     }`}
                   >
-                    VMID {v.vmid} • {v.vmType.toUpperCase()}
-                  </div>
-                </button>
-              );
-            })}
-            {vms.length === 0 && (
-              <span className="text-xs text-slate-500">Tidak ada VM tersedia.</span>
-            )}
+                    <div className="truncate">{node.name}</div>
+                    <div
+                      className={`text-[11px] font-mono ${
+                        checked ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500'
+                      }`}
+                    >
+                      {node.pveNodeName} • {node.host}
+                    </div>
+                  </button>
+                );
+              })}
+              {nodes.length === 0 && (
+                <span className="text-xs text-slate-500">Tidak ada node tersedia.</span>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-slate-500 dark:text-zinc-400">
+              Pilih VM / Container ({selectedVms.length} dipilih):
+            </div>
+            <div className="flex flex-col gap-2 max-h-80 overflow-y-auto pr-1">
+              {vms.map((v) => {
+                const key = vmKey(v);
+                const checked = selectedVmKeys.includes(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => toggleVm(key)}
+                    className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium border transition-colors ${
+                      checked
+                        ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                        : 'border-[#E2E8F0] dark:border-[#27272A] text-slate-700 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    <div className="truncate">{v.name}</div>
+                    <div
+                      className={`text-[11px] font-mono ${
+                        checked ? 'text-blue-100' : 'text-slate-400 dark:text-zinc-500'
+                      }`}
+                    >
+                      VMID {v.vmid} • {v.vmType.toUpperCase()}
+                    </div>
+                  </button>
+                );
+              })}
+              {vms.length === 0 && (
+                <span className="text-xs text-slate-500">Tidak ada VM tersedia.</span>
+              )}
+            </div>
           </div>
         </div>
 
@@ -185,20 +323,17 @@ export function StatsPage() {
                       <YAxis tick={{ fontSize: 11 }} />
                       <Tooltip />
                       <Legend wrapperStyle={{ fontSize: '9px' }} />
-                      {selectedVms.map((vm, idx) => {
-                        const key = vmKey(vm);
-                        return (
-                          <Line
-                            key={key}
-                            type="monotone"
-                            dataKey={`${chart.prefix}_${key}`}
-                            name={`${vm.name} (${vm.vmid})`}
-                            stroke={CHART_COLORS[idx % CHART_COLORS.length]}
-                            strokeWidth={2}
-                            dot={false}
-                          />
-                        );
-                      })}
+                      {selectedSeries.map((series, idx) => (
+                        <Line
+                          key={series.key}
+                          type="monotone"
+                          dataKey={`${chart.prefix}_${series.key}`}
+                          name={series.name}
+                          stroke={CHART_COLORS[idx % CHART_COLORS.length]}
+                          strokeWidth={2}
+                          dot={false}
+                        />
+                      ))}
                     </LineChart>
                   </ResponsiveContainer>
                 </div>

@@ -48,6 +48,7 @@ export async function nodesRoutes(app: FastifyInstance): Promise<void> {
               status: 'online' as const,
               cpuUsage: status.cpu,
               maxCpu: status.cpuinfo?.cpus,
+              cpuModel: status.cpuinfo?.model,
               memUsed: status.memory?.used,
               memTotal: status.memory?.total,
               diskUsed: status.rootfs?.used,

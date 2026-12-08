@@ -70,6 +70,7 @@ export interface ProxmoxNodeStatusDto extends ProxmoxNodeDto {
   status: 'online' | 'offline' | 'unreachable';
   cpuUsage?: number;
   maxCpu?: number;
+  cpuModel?: string;
   memUsed?: number;
   memTotal?: number;
   diskUsed?: number;

@@ -4,6 +4,25 @@ import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { ProxmoxNodeStatusDto } from 'shared';
 import { apiFetch } from '../lib/api';
 
+function formatBytes(bytes?: number): string {
+  if (bytes === undefined || bytes === null || Number.isNaN(bytes)) return '-';
+  if (bytes === 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const val = bytes / Math.pow(1024, i);
+  return `${val >= 100 ? val.toFixed(0) : val.toFixed(1)} ${units[i]}`;
+}
+
+function formatUptime(seconds?: number): string {
+  if (seconds === undefined || seconds === null || seconds < 0) return '-';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
 export function NodesPage() {
   const qc = useQueryClient();
   const [name, setName] = useState('');
@@ -132,13 +151,18 @@ export function NodesPage() {
         )}
       </div>
 
-      <div className="rounded-xl border border-[#E2E8F0] dark:border-[#27272A] bg-white dark:bg-[#18181B] overflow-hidden">
+      <div className="rounded-xl border border-[#E2E8F0] dark:border-[#27272A] bg-white dark:bg-[#18181B] overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 dark:bg-zinc-900/50 text-xs text-slate-500 dark:text-zinc-400">
             <tr>
               <th className="text-left px-4 py-2.5">Name</th>
               <th className="text-left px-4 py-2.5">Host</th>
               <th className="text-left px-4 py-2.5">Status</th>
+              <th className="text-left px-4 py-2.5">PVE Version</th>
+              <th className="text-left px-4 py-2.5">CPU</th>
+              <th className="text-left px-4 py-2.5">Memory</th>
+              <th className="text-left px-4 py-2.5">Storage</th>
+              <th className="text-left px-4 py-2.5">Uptime</th>
               <th className="text-right px-4 py-2.5">Action</th>
             </tr>
           </thead>
@@ -198,6 +222,59 @@ export function NodesPage() {
                   >
                     {n.status}
                   </span>
+                </td>
+                <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-zinc-300">
+                  {n.pveVersion ? `v${n.pveVersion}` : '-'}
+                </td>
+                <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
+                  {n.status === 'online' && n.maxCpu !== undefined ? (
+                    <div>
+                      <span>
+                        {n.cpuUsage !== undefined ? `${(n.cpuUsage * 100).toFixed(1)}%` : '-'}{' '}
+                        <span className="text-slate-400 dark:text-zinc-500">
+                          ({n.maxCpu} {n.maxCpu === 1 ? 'Core' : 'Cores'})
+                        </span>
+                      </span>
+                      {n.cpuModel && (
+                        <div className="text-[11px] text-slate-400 dark:text-zinc-500 truncate max-w-[200px]" title={n.cpuModel}>
+                          {n.cpuModel}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    '-'
+                  )}
+                </td>
+                <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
+                  {n.status === 'online' && n.memTotal !== undefined ? (
+                    <span>
+                      {formatBytes(n.memUsed)} / {formatBytes(n.memTotal)}
+                      {n.memUsed !== undefined && n.memTotal > 0 && (
+                        <span className="text-slate-400 dark:text-zinc-500 ml-1">
+                          ({Math.round((n.memUsed / n.memTotal) * 100)}%)
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    '-'
+                  )}
+                </td>
+                <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
+                  {n.status === 'online' && n.diskTotal !== undefined ? (
+                    <span>
+                      {formatBytes(n.diskUsed)} / {formatBytes(n.diskTotal)}
+                      {n.diskUsed !== undefined && n.diskTotal > 0 && (
+                        <span className="text-slate-400 dark:text-zinc-500 ml-1">
+                          ({Math.round((n.diskUsed / n.diskTotal) * 100)}%)
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    '-'
+                  )}
+                </td>
+                <td className="px-4 py-3 font-mono text-xs text-slate-600 dark:text-zinc-300">
+                  {n.status === 'online' ? formatUptime(n.uptime) : '-'}
                 </td>
                 <td className="px-4 py-3 text-right">
                   <div className="inline-flex items-center gap-1">

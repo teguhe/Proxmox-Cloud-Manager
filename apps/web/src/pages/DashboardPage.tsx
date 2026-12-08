@@ -23,6 +23,14 @@ export function DashboardPage() {
   const vms = vmsData?.vms ?? [];
   const onlineNodes = nodes.filter((n) => n.status === 'online').length;
   const runningVms = vms.filter((v) => v.status === 'running').length;
+  const allocatedCores = vms.reduce((acc, v) => acc + v.cpus, 0);
+  const realCores = nodes.reduce((acc, n) => acc + (n.maxCpu ?? 0), 0);
+  const allocatedRamGb = Math.round(
+    vms.reduce((acc, v) => acc + v.maxmem, 0) / (1024 * 1024 * 1024)
+  );
+  const realRamGb = Math.round(
+    nodes.reduce((acc, n) => acc + (n.memTotal ?? 0), 0) / (1024 * 1024 * 1024)
+  );
 
   return (
     <div className="space-y-6">
@@ -82,9 +90,11 @@ export function DashboardPage() {
             <Cpu className="w-4 h-4 text-indigo-500" />
           </div>
           <div className="text-2xl font-semibold font-mono">
-            {vms.reduce((acc, v) => acc + v.cpus, 0)}
+            {canViewNodes ? `${allocatedCores} / ${realCores}` : allocatedCores}
           </div>
-          <div className="text-xs text-slate-500 mt-1">Allocated Cores</div>
+          <div className="text-xs text-slate-500 mt-1">
+            {canViewNodes ? 'Allocated / Real Cores' : 'Allocated Cores'}
+          </div>
         </div>
 
         <div className="p-4 rounded-xl border border-[#E2E8F0] dark:border-[#27272A] bg-white dark:bg-[#18181B]">
@@ -93,12 +103,11 @@ export function DashboardPage() {
             <HardDrive className="w-4 h-4 text-amber-500" />
           </div>
           <div className="text-2xl font-semibold font-mono">
-            {Math.round(
-              vms.reduce((acc, v) => acc + v.maxmem, 0) / (1024 * 1024 * 1024)
-            )}{' '}
-            GB
+            {canViewNodes ? `${allocatedRamGb} / ${realRamGb} GB` : `${allocatedRamGb} GB`}
           </div>
-          <div className="text-xs text-slate-500 mt-1">Allocated RAM</div>
+          <div className="text-xs text-slate-500 mt-1">
+            {canViewNodes ? 'Allocated / Real RAM' : 'Allocated RAM'}
+          </div>
         </div>
       </div>
 
@@ -114,6 +123,8 @@ export function DashboardPage() {
                   <th className="text-left px-4 py-2.5">Name</th>
                   <th className="text-left px-4 py-2.5">Host</th>
                   <th className="text-left px-4 py-2.5">Status</th>
+                  <th className="text-left px-4 py-2.5">Processor</th>
+                  <th className="text-left px-4 py-2.5">Cores</th>
                   <th className="text-left px-4 py-2.5">CPU</th>
                   <th className="text-left px-4 py-2.5">Version</th>
                 </tr>
@@ -135,6 +146,12 @@ export function DashboardPage() {
                       >
                         {node.status}
                       </span>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600 dark:text-zinc-300">
+                      {node.cpuModel ?? '-'}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs">
+                      {node.maxCpu !== undefined ? `${node.maxCpu} Cores` : '-'}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">
                       {node.cpuUsage !== undefined
